@@ -27,6 +27,8 @@ PM.LS_CFG='pm.config.v1'; PM.LS_ARCHIVE='pm.archive.v1';
 PM.cfg = { ...PM.DEFAULTS };
 PM.loadConfig = function(){
   try{ const raw = localStorage.getItem(PM.LS_CFG); if(raw) PM.cfg = { ...PM.DEFAULTS, ...JSON.parse(raw) }; }catch(e){}
+  /* 老存档 Max Tokens 偏低是出卷截断主因之一：低于 12000 一律抬到 16000 */
+  if(!PM.cfg.maxTokens || Number(PM.cfg.maxTokens)<12000) PM.cfg.maxTokens = 16000;
   return PM.cfg;
 };
 PM.saveConfig = function(patch){

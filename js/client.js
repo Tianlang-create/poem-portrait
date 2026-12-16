@@ -93,32 +93,58 @@ async function chat(messages, opts={}){
   const useProxy = proxyable() && await localProxyAlive();
   const headers={'Content-Type':'application/json','Authorization':'Bearer '+cfg.apiKey};
   const maxHood=Number(opts.maxTokens||cfg.maxTokens||8000);
-  const mkBody=(json, maxTok)=>{
+  /* DeepSeek 判定：按 baseUrl 或模型名（经本机代理时 url 是 127.0.0.1，故不能只看 url） */
+  const isDeepseek = /api\.deepseek\.com/.test(cfg.baseUrl||'')
+    || /deepseek/i.test(String(cfg.model||''));
+  const mkBody=(json, maxTok, thinking)=>{
     const body={ model:cfg.model||'gpt-4o', messages, temperature:Number(cfg.temperature??0.8),
       max_tokens:Number(maxTok), stream:false };
     if(json) body.response_format={type:'json_object'};
     /* DeepSeek 新版默认开思考模式，思考 token 会先吃掉 max_tokens 预算导致正文截断——结构化出卷改为关闭思考，预算全给 JSON 正文 */
-    if(/api\.deepseek\.com/.test(url)) body.thinking={type:'disabled'};
+    if(thinking) body.thinking={type:'disabled'};
     return body;
   };
-  /* 候选请求体：① 带 json_object（若需要）② 纯文本 ③ 掐到 8192 上限（兼容低预算端点），逐个回退 */
   const jsonWanted = opts.json || cfg.jsonMode;
-  const tryBodies=[];
-  if(jsonWanted) tryBodies.push(mkBody(true, maxHood));
-  if(!cfg.jsonMode) tryBodies.push(mkBody(false, maxHood));
-  if(maxHood>8192) tryBodies.push(mkBody(jsonWanted&&!cfg.jsonMode, 8192));
+  /* 候选请求体队列：先按需出「json_object / 关思考 / 大预算」，端点不认某参数时报 400 会在循环里按需补发简化版 */
+  const q=[];
+  const seen=new Set();
+  const add=(json,tok,thinking)=>{
+    const k=[json,tok,thinking].join('|');
+    if(seen.has(k)) return; seen.add(k); q.push(mkBody(json,tok,thinking));
+  };
+  add(jsonWanted, maxHood, isDeepseek);
+  if(isDeepseek) add(jsonWanted, maxHood, false);
+  add(false, maxHood, isDeepseek);          /* 兜底纯文本：兼容不认 response_format 的端点 */
+  if(maxHood>8192) add(jsonWanted, 8192, isDeepseek); /* 掐到 8192 上限（低预算端点） */
   let lastErr;
-  for(const body of tryBodies){
+  for(let idx=0; idx<q.length; idx++){
+    const body=q[idx];
     try{
       const res=await request(url, body, headers, cfg.timeoutS, useProxy);
       const data=await res.json().catch(()=>{ throw new Error('返回体不是 JSON'); });
       const ch=(data.choices&&data.choices[0])||null;
       if(!ch) throw new Error('返回缺 choices：'+JSON.stringify(data).slice(0,300));
-      const content=(ch.message&&(ch.message.content||ch.message.reasoning_content))|| ch.text ||'';
-      return { content, finish:ch.finish_reason, usage:data.usage||null, model:data.model, via:useProxy?'proxy':'direct' };
+      const m=ch.message||{};
+      let content=(typeof m.content==='string'? m.content.trim() : '');
+      let reasoningUsed=false;
+      /* 只把 reasoning_content 当正文兜底：思考文本不是 JSON，解析必然失败，须标记以便上层升级重试 */
+      if(!content && typeof m.reasoning_content==='string' && m.reasoning_content.trim()){
+        content=m.reasoning_content.trim(); reasoningUsed=true;
+      }
+      const finish=ch.finish_reason||'';
+      return { content, finish, reasoningUsed, usage:data.usage||null, model:data.model, via:useProxy?'proxy':'direct' };
     }catch(e){
       lastErr=e;
-      if(e.status===400){ continue; } /* 端点不认某参数（response_format/超大 max_tokens）→ 换下一候选 */
+      if(e.status===400){
+        /* 端点不认某参数 → 按需补发简化版：去 response_format / 去 thinking */
+        const relax=[];
+        if(body.response_format) relax.push({...body, response_format:undefined});
+        if(body.thinking) relax.push({...body, thinking:undefined});
+        if(body.response_format&&body.thinking) relax.push({...body, response_format:undefined, thinking:undefined});
+        for(const r of relax){ const k=[r.response_format?1:0,r.thinking?1:0,r.max_tokens].join('|');
+          if(!seen.has(k)){ seen.add(k); q.push(r); } }
+        continue;
+      }
       if(e.status===401||e.status===403||e.status===404) break;
       if(e.status<500&&e.status!==429) break;
     }
@@ -151,10 +177,18 @@ async function analyzeProfile(text, ctx={}, onLog=()=>{}){
       onLog(p.label);
       const r=await chat(p.msgs,{json:true,maxTokens:p.max});
       onLog('回收 '+(r.content||'').length+' 字，解析 JSON…');
+      if(r.reasoningUsed){
+        onLog('✱ 模型把预算都花在了「思考」上，正文未产出（自动升级重试）…', true);
+        continue;
+      }
+      if(r.content.length<40){
+        onLog('✱ 正文过短，疑似 JSON 空壳（finish='+r.finish+'）…', true);
+      }
       let obj;
       try{ obj=extractJSON(r.content); }
       catch(e){
         lastErr=e;
+        onLog('✱ 输出样本：'+ (r.content||'').replace(/\s+/g,' ').slice(0,72) +'…', true);
         /* 非截断（模型正常停笔但 JSON 不规整）→ 跳过升级预算，直接转略览 */
         if(r.finish!=='length' && i<2){ i=1; continue; }
         if(r.finish!=='length') break;
