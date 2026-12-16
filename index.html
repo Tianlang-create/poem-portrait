@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>诗镜 · 以文观人 | 诗词文章 · 人格画像与古代写真</title>
+<meta name="description" content="把你的诗词文章，照成一张人格命盘与一幅古代写真。可自配大模型 API，亦可离线用内置古典语料引擎。">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%23a8323a'/><text x='32' y='45' font-size='38' text-anchor='middle' fill='%23fdf7ea' font-family='serif'>镜</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ══════════════ 顶栏 ══════════════ -->
+<header class="masthead">
+  <div class="mast-left">
+    <div class="seal-mark">诗<br>镜</div>
+    <div class="mast-title">
+      <h1>诗 镜</h1>
+      <p class="latin">POEM&nbsp;·&nbsp;MIRROR &nbsp;/&nbsp; 以 文 观 人 ， 揽 镜 自 照</p>
+    </div>
+  </div>
+  <nav class="mast-right">
+    <span class="engine-pill" id="enginePill" title="当前分析引擎">
+      <i class="dot"></i><b id="engineName">内置古典引擎</b>
+    </span>
+    <button class="btn ghost" id="btnArchive">档 案 <em id="archiveCount">0</em></button>
+    <button class="btn primary" id="btnSettings">设 置 API</button>
+  </nav>
+</header>
+
+<!-- ══════════════ 标签条 ══════════════ -->
+<div class="tabbar" role="tablist">
+  <button class="tab is-active" data-view="compose">一 · 撰文</button>
+  <button class="tab" data-view="profile">二 · 命盘</button>
+  <button class="tab" data-view="portrait">三 · 写真</button>
+  <button class="tab" data-view="evidence">四 · 考据</button>
+  <button class="tab" data-view="archive">五 · 档案</button>
+  <span class="tabbar-spacer"></span>
+  <span class="tabbar-hint" id="statusLine">尚未撰文</span>
+</div>
+
+<main>
+
+<!-- ═══════════ 视图一：撰文 ═══════════ -->
+<section class="view is-active" id="view-compose">
+  <div class="compose-grid">
+    <div class="pane compose-main">
+      <div class="pane-head">
+        <h2>题 材</h2>
+        <div class="genre-chips" id="genreChips">
+          <button class="chip is-active" data-genre="auto">自动辨识</button>
+          <button class="chip" data-genre="shi">诗</button>
+          <button class="chip" data-genre="ci">词</button>
+          <button class="chip" data-genre="qu">曲</button>
+          <button class="chip" data-genre="fu">赋</button>
+          <button class="chip" data-genre="wen">文</button>
+          <button class="chip" data-genre="baihua">语体文</button>
+        </div>
+      </div>
+      <label class="sr-only" for="source">原作正文</label>
+      <textarea id="source" spellcheck="false" aria-describedby="meterChars meterStyle" placeholder="于此挥毫……&#10;&#10;可诗可词可曲可赋可文，亦可语体文、歌词、随笔、日记。&#10;愈是本心之作，镜中愈见筋骨；删改三遍的应景文字，照出的便是应景的人。&#10;&#10;建议 40 字以上，300—2000 字命盘最稳。"></textarea>
+      <div class="compose-meter">
+        <span id="meterChars">0 字</span><span class="sep">·</span>
+        <span id="meterLines">0 句</span><span class="sep">·</span>
+        <span id="meterStyle">尚未落笔</span>
+        <span class="flex"></span>
+        <button class="btn link" id="btnClear">清空</button>
+        <button class="btn link" id="btnPasteSample">试一阕</button>
+      </div>
+    </div>
+
+    <aside class="pane compose-side">
+      <div class="pane-head"><h2>镜 法</h2></div>
+      <div class="field">
+        <label id="modeSegLbl">照镜之法</label>
+        <div class="seg" id="modeSeg" role="group" aria-labelledby="modeSegLbl">
+          <button class="seg-btn is-active" data-mode="auto">自动<br><small>有API则用</small></button>
+          <button class="seg-btn" data-mode="llm">大模型<br><small>精深</small></button>
+          <button class="seg-btn" data-mode="rules">内置<br><small>离线</small></button>
+          <button class="seg-btn" data-mode="both">双镜<br><small>对照</small></button>
+        </div>
+        <p class="field-hint" id="modeHint">自动：已配置且连通则用大模型，失败自动回落内置引擎。</p>
+      </div>
+      <div class="field">
+        <label id="depthSegLbl">剖析深度</label>
+        <div class="seg" id="depthSeg" role="group" aria-labelledby="depthSegLbl">
+          <button class="seg-btn" data-depth="brief">略览</button>
+          <button class="seg-btn is-active" data-depth="full">穷源竟委</button>
+        </div>
+        <p class="field-hint">「穷源竟委」要求模型输出全 12 部命盘（约 3–6k tokens），更慢、更准、更全。</p>
+      </div>
+      <div class="field">
+        <label for="authorName">尊号 / 署名（可选，入卷首题签）</label>
+        <input type="text" id="authorName" placeholder="如：半山客、无名氏" maxlength="24">
+      </div>
+      <button class="btn big primary" id="btnRun"><span class="bz">照 镜</span></button>
+      <button class="btn big" id="btnStop" hidden>中止</button>
+      <div class="progress" id="progress" hidden>
+        <div class="progress-bar"><i id="progressFill"></i></div>
+        <ul class="progress-log" id="progressLog"></ul>
+      </div>
+      <div class="callout" id="apiNotice">
+        <b>不配 API，也能照。</b>
+        内置「古典引擎」以 1200+ 条意象／语汇／声律规则本地推算，先出一张可用的命盘；
+        配上大模型 API（OpenAI、DeepSeek、Kimi、通义、智谱、Ollama 等任一 OpenAI 兼容端点）后，
+        命盘与写真会深出一个量级，并可生成分身画像的绘图图样。
+      </div>
+    </aside>
+
+    <div class="pane compose-samples">
+      <div class="pane-head"><h2>古 帖（点击试镜）</h2></div>
+      <div class="sample-list" id="sampleList"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ 视图二：命盘 ═══════════ -->
+<section class="view" id="view-profile">
+  <div class="profile-bar">
+    <div class="profile-bar-l">
+      <span class="badge" id="pBadgeEngine">—</span>
+      <span class="badge" id="pBadgeGenre">—</span>
+      <span class="badge" id="pBadgeChars">—</span>
+      <span class="badge conf" id="pBadgeConf">—</span>
+    </div>
+    <div class="profile-bar-r">
+      <button class="btn ghost sm" id="btnToggleCompare" hidden>对照内置镜</button>
+      <button class="btn ghost sm" id="btnRerun">重照一次</button>
+      <button class="btn ghost sm" id="btnExportHtml">导出长卷 (HTML)</button>
+      <button class="btn ghost sm" id="btnPrint">打印 / PDF</button>
+    </div>
+  </div>
+  <article class="scroll-doc" id="report">
+    <div class="empty-state">
+      <div class="empty-seal">虚</div>
+      <p>镜中尚无影像。<br>请先于「一 · 撰文」落笔，再行照镜。</p>
+    </div>
+  </article>
+  <div class="compare-drawer" id="compareDrawer" hidden>
+    <div class="compare-head"><h3>双镜对照 · 大模型 vs 内置引擎</h3><button class="btn link" id="btnCloseCompare">收起</button></div>
+    <div id="compareBody"></div>
+  </div>
+</section>
+
+<!-- ═══════════ 视图三：写真 ═══════════ -->
+<section class="view" id="view-portrait">
+  <div class="portrait-grid">
+    <div class="portrait-stage" id="portraitStage">
+      <div class="empty-state"><div class="empty-seal">像</div><p>照镜之后，此处现出君之古代分身。</p></div>
+    </div>
+    <aside class="portrait-spec pane">
+      <div class="pane-head"><h2>画 部</h2></div>
+      <div class="field">
+        <label id="layoutSegLbl">画幅</label>
+        <div class="seg" id="layoutSeg" role="group" aria-labelledby="layoutSegLbl">
+          <button class="seg-btn is-active" data-layout="hanging">立轴</button>
+          <button class="seg-btn" data-layout="fan">团扇</button>
+          <button class="seg-btn" data-layout="album">册页</button>
+          <button class="seg-btn" data-layout="hand">手卷</button>
+        </div>
+      </div>
+      <div class="field">
+        <label id="styleSegLbl">画法</label>
+        <div class="seg" id="styleSeg" role="group" aria-labelledby="styleSegLbl">
+          <button class="seg-btn is-active" data-pstyle="auto">随命盘</button>
+          <button class="seg-btn" data-pstyle="gongbi">工笔重彩</button>
+          <button class="seg-btn" data-pstyle="xieyi">写意水墨</button>
+          <button class="seg-btn" data-pstyle="poyi">泼彩</button>
+        </div>
+      </div>
+      <div class="field inline">
+        <label class="chk"><input type="checkbox" id="optInscription" checked> 题跋款识</label>
+        <label class="chk"><input type="checkbox" id="optSeals" checked> 朱印</label>
+        <label class="chk"><input type="checkbox" id="optAnimate" checked> 微动（云水）</label>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btnShuffle">另开一稿</button>
+        <button class="btn" id="btnDownloadSvg">下载 SVG</button>
+        <button class="btn" id="btnDownloadPng">下载 PNG</button>
+      </div>
+      <hr class="rule">
+      <div class="field">
+        <label>丹青手（外接绘图模型 · 可选）</label>
+        <p class="field-hint">若设置中填了绘图端点，可让真模型另画一幅；否则只以此间的程序化画工成图。</p>
+        <div class="btn-row">
+          <button class="btn primary" id="btnImageGen">遣绘图模型作画</button>
+          <button class="btn ghost" id="btnPromptCopy">复制绘图提示词</button>
+        </div>
+      </div>
+      <div id="imageGenBox" hidden></div>
+      <div class="spec-list" id="portraitSpec"></div>
+    </aside>
+  </div>
+</section>
+
+<!-- ═══════════ 视图四：考据 ═══════════ -->
+<section class="view" id="view-evidence">
+  <div class="ev-grid">
+    <div class="pane">
+      <div class="pane-head"><h2>原文批注</h2><span class="pane-sub">朱笔圈点 = 意象 · 墨线 = 情感 · 青框 = 典故</span></div>
+      <div class="annotated" id="annotatedText"></div>
+    </div>
+    <div class="pane">
+      <div class="pane-head"><h2>断语证据链</h2><span class="pane-sub">每条命盘断语，皆须原文有征</span></div>
+      <div class="evidence-list" id="evidenceList"></div>
+    </div>
+    <div class="pane">
+      <div class="pane-head"><h2>字句计量</h2></div>
+      <div id="metricsBox"></div>
+    </div>
+    <div class="pane">
+      <div class="pane-head"><h2>意象谱 &amp; 语汇表</h2></div>
+      <div id="lexBox"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════ 视图五：档案 ═══════════ -->
+<section class="view" id="view-archive">
+  <div class="pane">
+    <div class="pane-head"><h2>档 案</h2><span class="pane-sub">存于本机浏览器 localStorage，不上传</span>
+      <span class="flex"></span><button class="btn link" id="btnWipeArchive">尽数删除</button></div>
+    <div class="archive-list" id="archiveList"></div>
+  </div>
+</section>
+
+</main>
+
+<!-- ══════════════ 页脚 ══════════════ -->
+<footer class="colophon">
+  <p><b>诗镜</b> · 纯前端，无后端，数据不出本机（除你亲自配置的模型 API）。命盘为文人式趣味推演，非医学或心理诊断。</p>
+</footer>
+
+<!-- ══════════════ 设置抽屉 ══════════════ -->
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="settingsDrawer" hidden>
+  <div class="drawer-head">
+    <h2>设 置 · 大 模 型</h2>
+    <button class="btn link" id="btnCloseSettings">收</button>
+  </div>
+  <div class="drawer-body">
+    <div class="field">
+      <label>服务预设
+      <select id="setPreset"></select></label>
+      <p class="field-hint">预设只填 Base URL 与常用型号，密钥须自己填。</p>
+    </div>
+    <div class="field"><label>Base URL<input type="text" id="setBaseUrl" placeholder="https://api.deepseek.com/v1" spellcheck="false" autocomplete="off" inputmode="url"></label></div>
+    <div class="field"><label>API Key<input type="password" id="setApiKey" placeholder="sk-…" spellcheck="false" autocomplete="off"></label></div>
+    <div class="field"><label>模型名<input type="text" id="setModel" placeholder="deepseek-chat" spellcheck="false" autocomplete="off"></label></div>
+    <div class="field-row">
+      <div class="field"><label>Temperature<input type="number" id="setTemp" min="0" max="2" step="0.1" value="0.8"></label></div>
+      <div class="field"><label>Max Tokens<input type="number" id="setMaxTok" min="512" max="32000" step="512" value="8000"></label></div>
+      <div class="field"><label>超时(秒)<input type="number" id="setTimeoutS" min="15" max="600" step="15" value="180"></label></div>
+    </div>
+    <div class="field">
+      <label class="chk"><input type="checkbox" id="setJsonMode"> 强制 JSON 输出（response_format=json_object）</label>
+      <label class="chk"><input type="checkbox" id="setUseProxy" checked> 本机服务可用时走代理（绕开浏览器 CORS）</label>
+    </div>
+    <hr class="rule">
+    <div class="field"><h3 class="sub-h">丹青 · 绘图端点（可选，OpenAI 兼容 /images/generations）</h3></div>
+    <div class="field"><label>图像 Base URL<input type="text" id="setImageBaseUrl" placeholder="留空 = 复用上方端点" spellcheck="false" autocomplete="off" inputmode="url"></label></div>
+    <div class="field"><label>图像 Key<input type="password" id="setImageApiKey" placeholder="留空 = 复用上方 Key" spellcheck="false" autocomplete="off"></label></div>
+    <div class="field"><label>图像模型<input type="text" id="setImageModel" placeholder="如 gpt-image-1 / doubao-seedream / flux" spellcheck="false" autocomplete="off"></label></div>
+    <div class="btn-row">
+      <button class="btn primary" id="btnSaveSettings">存 下</button>
+      <button class="btn" id="btnTestApi">试 连</button>
+      <button class="btn ghost danger" id="btnForgetKeys">忘 掉 密 钥</button>
+    </div>
+    <div class="api-test" id="apiTest"></div>
+    <div class="callout small">
+      <b>密钥安全：</b>只存本机 localStorage，请求直连你填写的端点。公共同机请在设置里勾选代理或改用「内置」镜法。
+      若浏览器直连被 CORS 拦截，运行 <code>node server.mjs</code> 后访问 <code>http://127.0.0.1:5177</code>。
+    </div>
+  </div>
+</aside>
+
+<div class="toast-stack" id="toasts"></div>
+
+<script src="js/config.js"></script>
+<script src="js/lexicon.js"></script>
+<script src="js/genre.js"></script>
+<script src="js/rules.js"></script>
+<script src="js/prompts.js"></script>
+<script src="js/client.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/portrait.js"></script>
+<script src="js/render.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

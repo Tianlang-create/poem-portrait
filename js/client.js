@@ -1,0 +1,180 @@
+/* ══════════════════════════════════════════════════════════════
+   诗镜 · client.js · OpenAI 兼容客户端（含容错 / JSON 修复 / 绘图）
+   ══════════════════════════════════════════════════════════════ */
+window.PM = window.PM || {};
+PM.Client = (function(){
+
+const LOCAL_PROXY = 'http://127.0.0.1:5177/api/proxy';
+
+function joinUrl(base, path){
+  base=String(base||'').replace(/\/+$/,'');
+  if(/\/(v1|v\d+|compatible-mode|api\/paas\/v4)$/.test(base)) return base+path;
+  if(/openai\.com$|anthropic\.com$|volces\.com\/api$/.test(base)) return base+'/v1'+path;
+  return base+path;
+}
+function proxyable(){
+  if(!PM.cfg.useProxy) return false;
+  return !/^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0):/.test(PM.cfg.baseUrl||'');
+}
+async function localProxyAlive(){
+  try{ const r=await fetch('http://127.0.0.1:5177/api/ping',{method:'GET'}); return r.ok; }
+  catch(e){ return false; }
+}
+
+/* ── 通用 fetch（带超时 / 代理 / 可读错误） ── */
+async function request(url, body, headers, timeoutS, wantProxy){
+  const ctl=new AbortController();
+  const t=setTimeout(()=>ctl.abort(), Math.max(15,(timeoutS||180))*1000);
+  const doFetch=(u,opt)=>fetch(u,Object.assign({method:'POST',headers,body:JSON.stringify(body),signal:ctl.signal},opt||{}));
+  try{
+    if(wantProxy){
+      try{
+        const r=await doFetch(LOCAL_PROXY,{method:'POST',headers:{'Content-Type':'application/json','X-Target-Url':url},body:JSON.stringify(body),signal:ctl.signal});
+        if(r.ok) return r;
+        if(r.status>=500) throw await mkErr(r,'proxy');
+      }catch(e){ if(e && e.__pm) { clearTimeout(t); throw e; }
+        // 代理不可用 → 回落直连
+      }
+    }
+    const r=await doFetch(url,{headers});
+    if(!r.ok) throw await mkErr(r,'direct');
+    return r;
+  } finally { clearTimeout(t); }
+}
+async function mkErr(r,via){
+  let detail=''; try{ detail=(await r.text()).slice(0,400); }catch(e){}
+  const e=new Error(`HTTP ${r.status} · ${detail||r.statusText}`);
+  e.status=r.status; e.code='HTTP'; e.__pm=true; e.via=via;
+  if(r.status===401||r.status===403) e.hint='Key 无效或没有该模型权限。';
+  else if(r.status===404) e.hint='Base URL 或模型名有误（检查是否要带 /v1）。';
+  else if(r.status===429) e.hint='限流或额度不足，稍后再试或换模型。';
+  else if(r.status>=500) e.hint='服务端故障，可切「内置」镜法先出一版。';
+  return e;
+}
+
+/* ── 健壮的 JSON 抽取 ── */
+function extractJSON(raw){
+  if(raw==null) throw new Error('模型返回为空');
+  if(typeof raw==='object') return raw;
+  let s=String(raw).trim();
+  s=s.replace(/^```(?:json|JSON)?\s*/,'').replace(/```\s*$/,'');
+  // 直接试
+  try{ return JSON.parse(s); }catch(e){}
+  // 截取最外层大括号
+  const i=s.indexOf('{'); const j=s.lastIndexOf('}');
+  if(i>=0&&j>i){ const seg=s.slice(i,j+1);
+    for(const cand of [seg, repair(seg)]){ try{ return JSON.parse(cand); }catch(e){} } }
+  // 逐层收缩
+  if(i>=0){ let depth=0, end=-1, inStr=false, esc=false;
+    for(let k=i;k<s.length;k++){ const c=s[k];
+      if(inStr){ if(esc) esc=false; else if(c==='\\') esc=true; else if(c==='"') inStr=false; continue; }
+      if(c==='"') inStr=true; else if(c==='{') depth++; else if(c==='}'){ depth--; if(depth===0){ end=k; break; } } }
+    if(end>0){ const seg=s.slice(i,end+1);
+      for(const cand of [seg, repair(seg)]){ try{ return JSON.parse(cand); }catch(e){} } } }
+  const e=new Error('模型输出不是合法 JSON（可能被 max_tokens 截断）。建议：改用更强的模型、把「剖析深度」调为「略览」、或把 Max Tokens 提到 12000 以上。');
+  e.raw=s.slice(0,600); throw e;
+}
+function repair(s){
+  return s
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,' ')
+    .replace(/,\s*([}\]])/g,'$1')                     // 尾逗号
+    .replace(/([{,]\s*)([A-Za-z_\u4e00-\u9fff][\w\u4e00-\u9fff]*)\s*:/g,'$1"$2":') // 无引号键
+    .replace(/''/g,'""')
+    .replace(/\}\s*\{/g,'},{')
+    .replace(/\]\s*\[/g,'],[')
+    .replace(/\}\s*"/g,'},"');                        // 对象间漏逗号（尽力）
+}
+
+/* ── 补全 ── */
+async function chat(messages, opts={}){
+  const cfg=PM.cfg;
+  if(!cfg.baseUrl||!cfg.apiKey){ const e=new Error('未配置 API'); e.code='NOCFG'; throw e; }
+  const url=joinUrl(cfg.baseUrl,'/chat/completions');
+  const body={ model:cfg.model||'gpt-4o', messages, temperature:Number(cfg.temperature??0.8),
+    max_tokens:Number(cfg.maxTokens||8000), stream:false };
+  if(cfg.jsonMode) body.response_format={type:'json_object'};
+  const useProxy = proxyable() && await localProxyAlive();
+  const res=await request(url, body, {'Content-Type':'application/json','Authorization':'Bearer '+cfg.apiKey}, cfg.timeoutS, useProxy);
+  const data=await res.json().catch(()=>{ throw new Error('返回体不是 JSON'); });
+  const ch=(data.choices&&data.choices[0])||null;
+  if(!ch) throw new Error('返回缺 choices：'+JSON.stringify(data).slice(0,300));
+  const content=(ch.message&&(ch.message.content||ch.message.reasoning_content))|| ch.text ||'';
+  return { content, finish:ch.finish_reason, usage:data.usage||null, model:data.model, via:useProxy?'proxy':'direct' };
+}
+
+/* ── 命盘分析（含重试与自愈） ── */
+async function analyzeProfile(text, ctx={}, onLog=()=>{}){
+  /* 部分严格端点要求 system 消息只能在前，故把引擎读数并入首条 system */
+  const sys=PM.Prompts.SYSTEM+(ctx.rulesBrief?('\n\n'+ctx.rulesBrief):'');
+  const msgs=[
+    {role:'system',content:sys},
+    {role:'user',content:PM.Prompts.userPrompt(text,ctx)}
+  ];
+  const attempts=[ {msgs, tag:'首轮'}, {msgs:null, tag:'重试（精简）'} ];
+  let lastErr;
+  for(let i=0;i<2;i++){
+    try{
+      onLog(i? '第 2 次尝试（降低要求）…' : '大模型披览全文…');
+      const m2 = i? {temperature:0.6} : {};
+      const save=PM.cfg.temperature; if(i) PM.cfg.temperature=0.6;
+      const r=await chat(attempts[i].msgs, m2);
+      PM.cfg.temperature=save;
+      onLog('回收 '+ (r.content.length) +' 字，解析 JSON…');
+      const obj=extractJSON(r.content);
+      if(i) obj.meta=Object.assign(obj.meta||{},{retry:true});
+      obj._usage=r.usage; obj._model=r.model; obj._via=r.via;
+      return obj;
+    }catch(e){
+      lastErr=e; onLog('✱ '+ (e.message||e) + (e.hint?(' → '+e.hint):''), true);
+      if(e.code==='NOCFG') break;
+      /* 鉴权 / 地址类错误重试无益，立即放弃 */
+      if(e.status===401||e.status===403||e.status===404) break;
+      if(i===0){
+        const t=text.length>1800? text.slice(0,1800)+'……（已截取）' : text;
+        attempts[1].msgs=[ {role:'system',content:sys},
+          {role:'user',content:PM.Prompts.userPrompt(t,{...ctx,depth:'brief'})} ];
+        await new Promise(r=>setTimeout(r,900));
+      }
+    }
+  }
+  throw lastErr||new Error('大模型调用失败');
+}
+
+/* ── 连通性测试 ── */
+async function ping(){
+  const t0=Date.now();
+  const r=await chat([{role:'user',content:'只回复两个字：通镜'}],{});
+  return { ms:Date.now()-t0, echo:(r.content||'').slice(0,40), model:r.model, via:r.via, usage:r.usage };
+}
+
+/* ── 图像生成（OpenAI 兼容 /images/generations；兼容少数 chat-出图 端点） ── */
+async function generateImage(prompt, negative, onLog=()=>{}){
+  const cfg=PM.cfg;
+  const base=cfg.imageBaseUrl||cfg.baseUrl, key=cfg.imageApiKey||cfg.apiKey, model=cfg.imageModel;
+  if(!base||!key){ const e=new Error('未配置绘图端点（图像 Base URL / Key）。可在「设置」里填写，或复用主端点。'); e.code='NOIMG'; throw e; }
+  if(!model) throw new Error('请填写图像模型名（如 gpt-image-1、doubao-seedream-3-0-t2i、flux-kontext 等）。');
+  const url=joinUrl(base,'/images/generations');
+  const full=negative? `${prompt}\n\n【禁忌】${negative}` : prompt;
+  const bodies=[
+    { model, prompt:full, size:'1024x1536', n:1, response_format:'b64_json' },
+    { model, prompt:full, size:'1024x1536', n:1 },
+    { model, prompt:full, n:1 }
+  ];
+  const useProxy = await localProxyAlive();
+  let lastErr;
+  for(const b of bodies){
+    try{
+      onLog('遣丹青手落笔（'+model+'）…');
+      const res=await request(url,b,{'Content-Type':'application/json','Authorization':'Bearer '+key},Math.max(120,cfg.timeoutS||180),useProxy);
+      const data=await res.json().catch(()=>{throw new Error('图像端点返回非 JSON');});
+      const it=(data.data&&data.data[0])||null;
+      if(!it) throw new Error('图像端点无 data：'+JSON.stringify(data).slice(0,240));
+      if(it.b64_json) return 'data:image/png;base64,'+it.b64_json;
+      if(it.url) return it.url;
+      throw new Error('图像端点未给 url / b64_json');
+    }catch(e){ lastErr=e; onLog('✱ '+(e.message||e), true); if(e.status&&e.status<500&&e.status!==429) break; }
+  }
+  throw lastErr;
+}
+return { chat, analyzeProfile, extractJSON, ping, generateImage, joinUrl };
+})();
