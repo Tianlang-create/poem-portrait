@@ -19,7 +19,7 @@ PM.PRESETS = [
 
 PM.DEFAULTS = {
   preset:'deepseek', baseUrl:'https://api.deepseek.com/v1', apiKey:'', model:'deepseek-chat',
-  temperature:0.8, maxTokens:8000, timeoutS:180, jsonMode:false, useProxy:true,
+  temperature:0.8, maxTokens:16000, timeoutS:180, jsonMode:false, useProxy:true,
   imageBaseUrl:'', imageApiKey:'', imageModel:''
 };
 PM.LS_CFG='pm.config.v1'; PM.LS_ARCHIVE='pm.archive.v1';

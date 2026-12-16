@@ -90,51 +90,86 @@ async function chat(messages, opts={}){
   const cfg=PM.cfg;
   if(!cfg.baseUrl||!cfg.apiKey){ const e=new Error('未配置 API'); e.code='NOCFG'; throw e; }
   const url=joinUrl(cfg.baseUrl,'/chat/completions');
-  const body={ model:cfg.model||'gpt-4o', messages, temperature:Number(cfg.temperature??0.8),
-    max_tokens:Number(cfg.maxTokens||8000), stream:false };
-  if(cfg.jsonMode) body.response_format={type:'json_object'};
   const useProxy = proxyable() && await localProxyAlive();
-  const res=await request(url, body, {'Content-Type':'application/json','Authorization':'Bearer '+cfg.apiKey}, cfg.timeoutS, useProxy);
-  const data=await res.json().catch(()=>{ throw new Error('返回体不是 JSON'); });
-  const ch=(data.choices&&data.choices[0])||null;
-  if(!ch) throw new Error('返回缺 choices：'+JSON.stringify(data).slice(0,300));
-  const content=(ch.message&&(ch.message.content||ch.message.reasoning_content))|| ch.text ||'';
-  return { content, finish:ch.finish_reason, usage:data.usage||null, model:data.model, via:useProxy?'proxy':'direct' };
+  const headers={'Content-Type':'application/json','Authorization':'Bearer '+cfg.apiKey};
+  const maxHood=Number(opts.maxTokens||cfg.maxTokens||8000);
+  const mkBody=(json, maxTok)=>{
+    const body={ model:cfg.model||'gpt-4o', messages, temperature:Number(cfg.temperature??0.8),
+      max_tokens:Number(maxTok), stream:false };
+    if(json) body.response_format={type:'json_object'};
+    /* DeepSeek 新版默认开思考模式，思考 token 会先吃掉 max_tokens 预算导致正文截断——结构化出卷改为关闭思考，预算全给 JSON 正文 */
+    if(/api\.deepseek\.com/.test(url)) body.thinking={type:'disabled'};
+    return body;
+  };
+  /* 候选请求体：① 带 json_object（若需要）② 纯文本 ③ 掐到 8192 上限（兼容低预算端点），逐个回退 */
+  const jsonWanted = opts.json || cfg.jsonMode;
+  const tryBodies=[];
+  if(jsonWanted) tryBodies.push(mkBody(true, maxHood));
+  if(!cfg.jsonMode) tryBodies.push(mkBody(false, maxHood));
+  if(maxHood>8192) tryBodies.push(mkBody(jsonWanted&&!cfg.jsonMode, 8192));
+  let lastErr;
+  for(const body of tryBodies){
+    try{
+      const res=await request(url, body, headers, cfg.timeoutS, useProxy);
+      const data=await res.json().catch(()=>{ throw new Error('返回体不是 JSON'); });
+      const ch=(data.choices&&data.choices[0])||null;
+      if(!ch) throw new Error('返回缺 choices：'+JSON.stringify(data).slice(0,300));
+      const content=(ch.message&&(ch.message.content||ch.message.reasoning_content))|| ch.text ||'';
+      return { content, finish:ch.finish_reason, usage:data.usage||null, model:data.model, via:useProxy?'proxy':'direct' };
+    }catch(e){
+      lastErr=e;
+      if(e.status===400){ continue; } /* 端点不认某参数（response_format/超大 max_tokens）→ 换下一候选 */
+      if(e.status===401||e.status===403||e.status===404) break;
+      if(e.status<500&&e.status!==429) break;
+    }
+  }
+  throw lastErr||new Error('大模型调用失败');
 }
 
 /* ── 命盘分析（含重试与自愈） ── */
 async function analyzeProfile(text, ctx={}, onLog=()=>{}){
   /* 部分严格端点要求 system 消息只能在前，故把引擎读数并入首条 system */
   const sys=PM.Prompts.SYSTEM+(ctx.rulesBrief?('\n\n'+ctx.rulesBrief):'');
-  const msgs=[
+  const mk=(depth,t)=>[
     {role:'system',content:sys},
-    {role:'user',content:PM.Prompts.userPrompt(text,ctx)}
+    {role:'user',content:PM.Prompts.userPrompt(t,{...ctx,depth})}
   ];
-  const attempts=[ {msgs, tag:'首轮'}, {msgs:null, tag:'重试（精简）'} ];
+  const cfgMax=Math.max(8000, Number(PM.cfg.maxTokens||8000));
+  /* 三级自愈：原样 → 加大输出预算 → 改略览并节选原文 */
+  const plans=[
+    { label:'大模型披览全文…',           msgs:mk(ctx.depth,text),                    max:cfgMax,                 temp:PM.cfg.temperature??0.8 },
+    { label:'第 2 次尝试：加大字数预算…', msgs:mk(ctx.depth,text),                    max:Math.max(24000,cfgMax), temp:0.6 },
+    { label:'第 3 次尝试：改走略览、节选原文…',
+      msgs:mk('brief', text.length>1800? text.slice(0,1800)+'……（已截取）' : text),
+      max:Math.max(12000,cfgMax), temp:0.6 }
+  ];
   let lastErr;
-  for(let i=0;i<2;i++){
+  for(let i=0;i<plans.length;i++){
+    const p=plans[i], saveT=PM.cfg.temperature;
     try{
-      onLog(i? '第 2 次尝试（降低要求）…' : '大模型披览全文…');
-      const m2 = i? {temperature:0.6} : {};
-      const save=PM.cfg.temperature; if(i) PM.cfg.temperature=0.6;
-      const r=await chat(attempts[i].msgs, m2);
-      PM.cfg.temperature=save;
-      onLog('回收 '+ (r.content.length) +' 字，解析 JSON…');
-      const obj=extractJSON(r.content);
+      PM.cfg.temperature=p.temp;
+      onLog(p.label);
+      const r=await chat(p.msgs,{json:true,maxTokens:p.max});
+      onLog('回收 '+(r.content||'').length+' 字，解析 JSON…');
+      let obj;
+      try{ obj=extractJSON(r.content); }
+      catch(e){
+        lastErr=e;
+        /* 非截断（模型正常停笔但 JSON 不规整）→ 跳过升级预算，直接转略览 */
+        if(r.finish!=='length' && i<2){ i=1; continue; }
+        if(r.finish!=='length') break;
+        continue; /* 截断 → 下一计划（加大预算 / 转略览） */
+      }
       if(i) obj.meta=Object.assign(obj.meta||{},{retry:true});
-      obj._usage=r.usage; obj._model=r.model; obj._via=r.via;
+      obj._usage=r.usage; obj._model=r.model; obj._via=r.via; obj._finish=r.finish;
       return obj;
     }catch(e){
       lastErr=e; onLog('✱ '+ (e.message||e) + (e.hint?(' → '+e.hint):''), true);
-      if(e.code==='NOCFG') break;
       /* 鉴权 / 地址类错误重试无益，立即放弃 */
-      if(e.status===401||e.status===403||e.status===404) break;
-      if(i===0){
-        const t=text.length>1800? text.slice(0,1800)+'……（已截取）' : text;
-        attempts[1].msgs=[ {role:'system',content:sys},
-          {role:'user',content:PM.Prompts.userPrompt(t,{...ctx,depth:'brief'})} ];
-        await new Promise(r=>setTimeout(r,900));
-      }
+      if(e.code==='NOCFG'||e.status===401||e.status===403||e.status===404) break;
+      await new Promise(r=>setTimeout(r,900));
+    }finally{
+      if(PM.cfg.temperature===p.temp) PM.cfg.temperature=saveT;
     }
   }
   throw lastErr||new Error('大模型调用失败');
