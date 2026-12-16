@@ -68,19 +68,38 @@ const SCHEMA_NOTE = `【输出 JSON 结构】严格使用下列键名（英文�
 }`;
 
 const BRIEF_NOTE = `【本次为「略览」模式】chapters 只写 零/一/二/三/十二/跋 六部（每部 60–120 字），
-lexicon.imagery 至多 6 条，evidence 至多 5 条，allusions 至多 5 条，kinship.same 至多 3 条。其余主键仍须齐备，务必先保住 JSON 完整。`;
+lexicon.imagery 至多 6 条，evidence 至多 5 条，allusions 至多 5 条，kinship.same 至多 3 人。其余主键仍须齐备，务必先保住 JSON 完整。`;
 
-const FULL_NOTE = `【本次为「穷源竟委」模式】chapters 十二部＋跋，一部不缺，每部 120–260 字，宁可短而准，不许长而空。
-lexicon.imagery 10–16 条；evidence 10–14 条；allusions 尽量穷举（含化用无痕之典，标"疑"）；kinship.same 4–6 人；
-image_prompt 中文不少于 200 字；vector 十二气必须两两拉开至少 15 分差距，最高与最低之差 ≥ 55。`;
+/* 「穷源竟委」详细度按输出预算分档：预算不足时宁砍篇幅，绝不许把 JSON 写半截（finish=length） */
+function fullNote(maxTok){
+  const budget=Number(maxTok)||16000;
+  let spec;
+  if(budget>=24000){
+    spec='chapters 十二部＋跋，一部不缺，每部 120–260 字，宁可短而准，不许长而空；'
+       +'lexicon.imagery 10–16 条；evidence 10–14 条；allusions 尽量穷举（含化用无痕之典，标"疑"）；'
+       +'kinship.same 4–6 人；image_prompt 中文不少于 200 字；vector 十二气两两拉开至少 15 分差距，最高最低之差 ≥ 55。';
+  }else if(budget>=12000){
+    spec='chapters 十二部＋跋，一部不缺，每部 80–160 字（写出骨相即可，不追篇幅）；'
+       +'lexicon.imagery 8–12 条；evidence 8–10 条；allusions 6–10 条；kinship.same 4 人；'
+       +'image_prompt 150–200 字；vector 十二气最高最低之差 ≥ 50。';
+  }else{
+    spec='chapters 十二部＋跋，每部 60–120 字（宁短勿长）；'
+       +'lexicon.imagery 6–10 条；evidence 6–8 条；allusions 至多 6 条；kinship.same 至多 3 人；'
+       +'image_prompt 120–160 字。';
+  }
+  return `【本次为「穷源竟委」模式 · 输出预算约 ${Math.floor(budget*0.9)} tokens】${spec}`
+    +'【铁律】绝不许把 JSON 写半截：一旦觉得篇幅会超预算，先按「chapters 每部字数→evidence/allusions 条数→image_prompt」的顺序砍到能写完为止，'
+    +'宁可内容精短，也绝不允许输出被截断（finish=length）；处处留有余量，最后一键也必须是完整的 }。';
+}
 
 function userPrompt(text, ctx={}){
   const genre=ctx.genre&&ctx.genre!=='auto'?`（用户自认体裁：${ctx.genre}，可推翻）`:'';
   const name=ctx.author?`作者自署：${ctx.author}。`:'';
+  const depth=ctx.depth==='brief'?BRIEF_NOTE:fullNote(ctx.maxTokens);
   return `【待照之文 · 仅此一篇为唯一依据】
 """\n${text}\n"""
 ${genre}${name}
-${ctx.depth==='brief'?BRIEF_NOTE:FULL_NOTE}
+${depth}
 ${SCHEMA_NOTE}
 
 【最后自检】输出前默念：① 有没有一句话是换任何作者都成立的？删掉它重写。② 暗影三条是否真的会让作者不舒服？若不痛，重写。

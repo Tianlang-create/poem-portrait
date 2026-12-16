@@ -156,17 +156,17 @@ async function chat(messages, opts={}){
 async function analyzeProfile(text, ctx={}, onLog=()=>{}){
   /* 部分严格端点要求 system 消息只能在前，故把引擎读数并入首条 system */
   const sys=PM.Prompts.SYSTEM+(ctx.rulesBrief?('\n\n'+ctx.rulesBrief):'');
-  const mk=(depth,t)=>[
+  const mk=(depth,t,maxTok)=>[
     {role:'system',content:sys},
-    {role:'user',content:PM.Prompts.userPrompt(t,{...ctx,depth})}
+    {role:'user',content:PM.Prompts.userPrompt(t,{...ctx,depth,maxTokens:maxTok})}
   ];
   const cfgMax=Math.max(8000, Number(PM.cfg.maxTokens||8000));
   /* 三级自愈：原样 → 加大输出预算 → 改略览并节选原文 */
   const plans=[
-    { label:'大模型披览全文…',           msgs:mk(ctx.depth,text),                    max:cfgMax,                 temp:PM.cfg.temperature??0.8 },
-    { label:'第 2 次尝试：加大字数预算…', msgs:mk(ctx.depth,text),                    max:Math.max(24000,cfgMax), temp:0.6 },
+    { label:'大模型披览全文…',           msgs:mk(ctx.depth,text,cfgMax),              max:cfgMax,                 temp:PM.cfg.temperature??0.8 },
+    { label:'第 2 次尝试：加大字数预算…', msgs:mk(ctx.depth,text,Math.max(24000,cfgMax)), max:Math.max(24000,cfgMax), temp:0.6 },
     { label:'第 3 次尝试：改走略览、节选原文…',
-      msgs:mk('brief', text.length>1800? text.slice(0,1800)+'……（已截取）' : text),
+      msgs:mk('brief', text.length>1800? text.slice(0,1800)+'……（已截取）' : text, Math.max(12000,cfgMax)),
       max:Math.max(12000,cfgMax), temp:0.6 }
   ];
   let lastErr;
