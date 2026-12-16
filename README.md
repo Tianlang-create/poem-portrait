@@ -109,6 +109,17 @@ server.mjs        静态服务 + /api/proxy 透传
 samples/          两份样张（内置引擎照成，可直接打开）：sample-profile.html 全报告、sample-portrait.svg 立轴小像
 ```
 
-## 九、边界
+## 九、线上部署
+
+项目是**纯静态站**（无构建步骤、无依赖），后文三平台任选其一即可上线。部署成功后记得用「大模型」工作台填入自己的密钥与端点（密钥只存浏览器 localStorage）。
+
+- **Vercel**：根目录已备 [`vercel.json`](vercel.json)。网页端登录 https://vercel.com → Add New → Project → Import 本仓库即可；或 CLI：`vercel --prod`。
+- **Netlify**：根目录已备 [`netlify.toml`](netlify.toml)（publish = 站点根）。网页端 https://app.netlify.com → Add new site → Deploy manually → 拖入整个文件夹；或 CLI：`netlify deploy --prod --dir=.`。
+- **GitHub Pages**：把仓库推到 GitHub 后，Settings → Pages → Source 选 `Deploy from a branch`，分支 `main`、目录 `/ (root)`，保存即发布，地址形如 `https://<用户名>.github.io/<仓库名>/`。
+  - 若想保留本机 `git` 分支管理，`.gitignore` 已排除 `.tmp/` 与 `node_modules/`，可原样推送。
+
+> 静态托管上**不跑** `server.mjs`——那只是本机开发用的零依赖服务。它的 `/api/proxy` LLM 透传解决的是浏览器 CORS 问题；上线后想让「大模型」工作台可用，请直接在设置里填一个允许浏览器直连的 OpenAI 兼容端点（如各家平台生成的 API 端点），浏览器直连即可，无需代理。离线时内置引擎（第五、六节）始终可用。
+
+## 十、边界
 
 这是**文中之相**，不是真人测评。铁律写在系统提示词里：不许断言真实性别、年龄、外貌、职业、学历、地域；每条判断须能在原文找到字句依据；不许写放之四海皆准的奉承话；暗影要痛但不刻薄。取《诗品》《二十四诗品》《沧浪诗话》《人物志》《冰鉴》的读法，取其「由外验内」的方法，不取宿命。

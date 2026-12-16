@@ -1,0 +1,11 @@
+# 诗镜 · Netlify 静态部署（纯前端，无构建）
+[build]
+  publish = "."
+  command = ""
+
+# 路由为 hash 式（#/portrait），无需 SPA 重写
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "SAMEORIGIN"
