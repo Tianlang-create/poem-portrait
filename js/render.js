@@ -7,11 +7,12 @@ PM.Render = (function(){
 const esc=PM.esc;
 const C=()=>PM.Charts;
 function sec(no,title,en,inner){
-  return `<section class="r-sec"><div class="r-h"><span class="no">${esc(no)}</span><h3>${esc(title)}</h3><span class="en">${esc(en||'')}</span></div>${inner}</section>`;
+   const open = no==='零';
+   return `<details class="r-sec" ${open?'open':''}><summary class="r-h"><span class="no">${esc(no)}</span><h3>${esc(title)}</h3><span class="en">${esc(en||'')}</span><span class="r-toggle">查看</span></summary>${inner}</details>`;
 }
 function prose(ch){
   const c=(ch&&ch.body)?String(ch.body):'';
-  const ps=c.split(/(?<=[。！？])\s+/).filter(x=>x.trim());
+   const ps=c.split(/(?<=[。！？；])/).map(x=>x.trim()).filter(Boolean);
   return `<div class="r-sub">${ps.length?ps.map(t=>`<p class="r-p">${esc(t)}</p>`).join(''):`<p class="r-p">${esc(c)}</p>`}</div>`;
 }
 function chOf(p,no){ return (p.chapters||[]).find(c=>c.no===no)||{}; }
@@ -19,8 +20,13 @@ function kv(rows){ return `<div class="kv-grid">`+rows.filter(Boolean).map(([k,v
 function tags(list,cls){ return `<div class="tags">`+(list||[]).map(t=>`<i class="tag ${cls||''}">${esc(t)}</i>`).join('')+`</div>`; }
 function tbl(head,rows){
   return `<table class="tbl"><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
-    rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+     rows.map(r=>`<tr>${r.map(c=>`<td>${safeCell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
+ function safeCell(value){
+   const raw=String(value==null?'—':value);
+   if(/^<i style="display:inline-block;width:22px;height:12px;background:(?:#[0-9a-fA-F]{3,8}|[a-zA-Z]+);border:1px solid #0003"><\/i>$/.test(raw)) return raw;
+   return esc(raw);
+ }
 function cards(list){ return `<div class="card-grid">`+list.filter(Boolean).map(c=>`<div class="mini-card"><h5>${esc(c.t)}</h5>${c.src?`<div class="src">${esc(c.src)}</div>`:''}<p>${esc(c.p||'')}</p></div>`).join('')+`</div>`; }
 function quote(t,who){ return `<div class="quote-block">${esc(t)}${who?`<span class="who">${esc(who)}</span>`:''}</div>`; }
 
@@ -48,7 +54,7 @@ function genreBox(p){
 /* ── 卷首 ── */
 function verdict(p){
   const v=p.verdict||{}, t=p.title||{}, m=p.meta||{};
-  const ring=C().ring(v.score||0,'格','·'+v.archName+'·');
+  const ring=C().ring(v.score||0,'气','·'+v.archName+'·');
   const verses=String(v.poem||'').split('\n').filter(Boolean);
   return `<div class="verdict">
     <div class="v-ring">${ring}</div>
@@ -87,9 +93,7 @@ function report(p){
     prose(chOf(p,'二'))+
     `<div class="chart-wrap">${C().wuxing(p.wuxing||{})}</div>`+
     kv([['型',(p.temperament||{}).type],['阴比例',(p.temperament||{}).yin+'%'],['节奏',(p.temperament||{}).speed],
-        ['原型标签',(p.temperament||{}).label],['宜（回血）',(p.temperament||{}).restore]])+
-    tbl(['五行','气数','所主','脏腑','应季','味','色'],
-      ['木','火','土','金','水'].map(k=>{const W=PM.WUXING[k]||{};return [k,(p.wuxing||{})[k]||0,W.virtue,W.org,W.season,W.taste,`<i style="display:inline-block;width:22px;height:12px;background:${esc(W.c||'#999')};border:1px solid #0003"></i>`]}))));
+        ['原型标签',(p.temperament||{}).label],['宜（回血）',(p.temperament||{}).restore]])));
 
   out.push(sec('三','十二气 · 向量','The Twelve Qi',
     prose(chOf(p,'三'))+
@@ -102,9 +106,7 @@ function report(p){
 
   out.push(sec('五','意象 · 私藏语汇','Imagery Atlas',
     prose(chOf(p,'五'))+
-    `<div class="chart-wrap">${C().imageryScatter(((p.imagery)||[]).slice(0,26).map(i=>({name:i.word,cat:i.cat,v:Object.values(i.v||{})[0]||0,c:((PM.WUXING[i.wx]||{}).c)||'#8a857c',n:i.count})))}</div>`+
-    tbl(['象','类','情','行','数','古人同调'],(p.imagery||[]).slice(0,18).map(i=>[esc(i.word),esc(i.cat),esc(i.emo),esc(i.wx),i.count,esc(i.kin||'')]))+
-    tags((p.imagery||[]).slice(0,24).map(i=>i.word))));
+    imageryAtlas(p)));
 
   out.push(sec('六','骨法 · 句法与修辞','Skeleton & Rhetoric',
     prose(chOf(p,'六'))+
@@ -182,6 +184,21 @@ function evidencePage(p){
     `<h4 class="blk-h">虚字</h4>`+kv(Object.entries((p.lexicon||{}).function_words||{}).map(([k,v])=>[k,(v||[]).map(o=>o.w+'×'+o.n).join('、')||'—']));
 }
 
+function imageryAtlas(p){
+  const images=(p.imagery||[]).filter(x=>x&&x.word).slice(0,24);
+  const words=images.flatMap(x=>String(x.word).split(/[、，,\s]+/).filter(Boolean));
+  const freq=new Map();words.forEach(w=>freq.set(w,(freq.get(w)||0)+1));
+  const top=[...freq].sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const categories=new Map();images.forEach(x=>{const k=x.cat||'其他';categories.set(k,(categories.get(k)||0)+Number(x.count||1));});
+  const palette=['#9b4f45','#4c7374','#ad8a52','#71815e','#78677d','#9b765d'];
+  const max=Math.max(1,...categories.values());
+  const bars=[...categories].sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,v],i)=>
+    `<div class="atlas-bar"><span>${esc(k)}</span><i><b style="width:${Math.max(5,Math.round(v/max*100))}%;background:${palette[i%palette.length]}"></b></i><em>${v}</em></div>`).join('');
+  const chips=top.map(([w,n],i)=>`<span class="atlas-word" style="--tone:${palette[i%palette.length]}" title="出现 ${n} 次">${esc(w)}${n>1?`<small>×${n}</small>`:''}</span>`).join('');
+  const rows=images.slice(0,12).map((x,i)=>`<details class="atlas-item"><summary><span class="atlas-index">${String(i+1).padStart(2,'0')}</span><b>${esc(x.word)}</b><span class="atlas-cat">${esc(x.cat||'意象')}</span><span class="atlas-emotion">${esc(x.emo||'')}</span><span class="atlas-count">${Number(x.count)||1} 次　⌄</span></summary><div class="atlas-detail">${x.why?`<p>${esc(x.why)}</p>`:''}<div class="atlas-meta">五行：${esc(x.wx||'未标注')} ${x.kin?`· 同调：${esc(x.kin)}`:''}</div>${Array.isArray(x.pos)&&x.pos.length?`<button type="button" class="atlas-quote" data-atlas-pos="${Number(x.pos[0])}">定位原文「${esc((p._text||'').slice(Number(x.pos[0]),Number(x.pos[0])+String(x.word).length))}」</button>`:''}</div></details>`).join('');
+  return `<div class="atlas"><div class="atlas-overview"><div class="atlas-head"><span class="eyebrow">IMAGE VOCABULARY</span><h4>这篇作品的意象系统</h4><p>从反复出现的物象与语汇，观察作品如何营造情绪和意境。</p></div><div class="atlas-stats"><b>${images.length}</b><span>组意象</span><i></i><b>${words.length}</b><span>次提取</span></div><div class="atlas-charts"><div><h5>高频意象词</h5><div class="atlas-cloud">${chips||'<span class="dim">尚未提取到明确意象</span>'}</div></div><div><h5>意象类别</h5><div class="atlas-bars">${bars||'<span class="dim">暂无类别统计</span>'}</div></div></div></div><div class="atlas-list-head"><h4>逐项释读</h4><span>点开查看解释与原文位置</span></div><div class="atlas-list">${rows||'<p class="dim">尚无可展示的意象</p>'}</div></div>`;
+}
+
 /* ── 规则 vs 大模型 对照 ── */
 function compare(base,llm){
   const rows=[];
@@ -209,5 +226,5 @@ function compare(base,llm){
     <p class="dim">异处不必强同：规则读的是字面统计，模型读的是意思。两处同判，可信；两处分歧，值得自己想一想。</p>`;
 }
 
-return { report, evidencePage, evidenceInner, annotated, compare, sec };
+ return { report, evidencePage, evidenceInner, annotated, compare, sec };
 })();

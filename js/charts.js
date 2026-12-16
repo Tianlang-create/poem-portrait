@@ -8,7 +8,7 @@ const esc=PM.esc;
 const INK='#2b2620', INK3='#8b8173', CINN='#a8323a', AZURE='#2f6b7a', GOLD='#9c7a3c', RULE='#d9c9a8';
 
 /* ── 十二气雷达 ── */
-function radar(vec, names, size=430){
+function radar(vec, names, size=430, center='十二气'){
   const keys=Object.keys(vec), N=keys.length, cx=size/2, cy=size/2+6, R=size/2-62;
   const ang=i=>-Math.PI/2 + i*2*Math.PI/N;
   const pt=(i,r)=>[cx+Math.cos(ang(i))*r, cy+Math.sin(ang(i))*r];
@@ -32,7 +32,7 @@ function radar(vec, names, size=430){
         <text x="${x.toFixed(1)}" y="${(y+19).toFixed(1)}" text-anchor="${anchor}" font-size="10.5" fill="${INK3}" font-family="ui-monospace,monospace">${Math.round(v)}</text>`; });
   // 中宫
   g+=`<circle cx="${cx}" cy="${cy}" r="26" fill="#fdf7ea" stroke="${RULE}"/>
-      <text x="${cx}" y="${cy-1}" text-anchor="middle" font-size="13" fill="${INK3}" font-family="Kaiti SC,KaiTi,serif">十二气</text>
+      <text x="${cx}" y="${cy-1}" text-anchor="middle" font-size="13" fill="${INK3}" font-family="Kaiti SC,KaiTi,serif">${esc(center)}</text>
       <text x="${cx}" y="${cy+14}" text-anchor="middle" font-size="10" fill="${RULE}" letter-spacing="2">VITALS</text>`;
   return `<svg viewBox="0 0 ${size} ${size+12}" width="${size}" height="${size+12}" role="img" aria-label="十二气雷达图">${g}</svg>`;
 }
@@ -79,20 +79,10 @@ function curve(points, w=760, h=210){
 /* ── 五行盘 ── */
 function wuxing(wx){
   const order=['木','火','土','金','水'];
-  const cells=order.map(k=>{
-    const v=wx[k]||0, meta=PM.WUXING[k]||{};
-    const r=26, c=Math.round((v/100)*2*Math.PI*r);
-    return `<div class="wx ${k}" title="${esc(meta.org||'')}">
-      <b>${k}</b><div class="n">${esc(meta.virtue||'')} · ${esc(meta.season||'')}</div>
-      <svg viewBox="0 0 70 70" width="66" height="66" style="margin:6px auto 2px;display:block">
-        <circle cx="35" cy="35" r="${r}" fill="none" stroke="${RULE}" stroke-width="6"/>
-        <circle cx="35" cy="35" r="${r}" fill="none" stroke="${meta.c||INK}" stroke-width="6" stroke-linecap="round"
-          stroke-dasharray="${c} ${(2*Math.PI*r-c).toFixed(1)}" transform="rotate(-90 35 35)"/>
-        <text x="35" y="40" text-anchor="middle" font-size="16" fill="${meta.c||INK}" font-family="ui-monospace,monospace">${v}</text>
-      </svg>
-      <div class="v">${esc(meta.color||'')}色 · ${esc(meta.taste||'')}味</div></div>`;
-  }).join('');
-  return `<div class="wuxing-board">${cells}</div>`;
+  const values=Object.fromEntries(order.map(k=>[k,Number(wx[k]||0)]));
+  const names=Object.fromEntries(order.map(k=>[k,k]));
+  const legend=order.map(k=>{const meta=PM.WUXING[k]||{};return `<span class="wx-key"><i style="background:${esc(meta.c||INK)}"></i>${k} ${values[k]}</span>`}).join('');
+  return `<div class="wuxing-radar"><div class="wx-radar-chart">${radar(values,names,270,'五行')}</div><div class="wx-radar-note">${legend}</div></div>`;
 }
 
 /* ── 分数环 ── */

@@ -35,11 +35,14 @@ function show(view){
   if(view==='portrait') renderPortrait();
   if(view==='evidence') renderEvidence();
   if(view==='archive') renderArchive();
-  location.hash=view;
+  document.querySelectorAll('.tab').forEach(t=>t.hidden=!S.profile&&!['compose','archive'].includes(t.dataset.view));
+  location.hash=view; window.scrollTo({top:0,behavior:'instant'});
 }
 function status(txt){ $('statusLine').textContent=txt; }
 function enginePill(){
   const has=PM.hasLLM();
+  const remote=has&&(S.mode==='llm'||S.mode==='both'||S.mode==='auto');
+  $('apiNotice').textContent=(remote?'原文将发送至 '+(PM.cfg.model||'已配置的模型'):'原文仅在本机分析')+' · 自动保存到本机档案';
   $('engineName').textContent=has?('大模型 · '+(PM.cfg.model||'自定义端点')):'内置古典引擎';
   $('enginePill').classList.toggle('is-llm',has);
 }
@@ -51,19 +54,18 @@ function meter(){
   const lines=Math.max(0,t.split(/[\n。！？!?；;]/).map(s=>s.trim()).filter(Boolean).length);
   $('meterChars').textContent=chars+' 字';
   $('meterLines').textContent=lines+' 句';
-  $('meterStyle').textContent = chars===0?'尚未落笔'
-    : chars<40?'太短 · 命盘难稳' : chars<120?'小品 · 可照' : chars<1200?'正格 · 命盘最稳'
-    : chars<4000?'长制 · 略慢':'过万言 · 建议节选';
+  $('meterStyle').textContent = chars<8?'至少 8 字':chars<40?'建议写满 40 字':'';
 }
 function renderSamples(){
   $('sampleList').innerHTML=PM.SAMPLES.map(s=>
     `<button class="sample" data-id="${esc(s.id)}"><b>${esc(s.title)}</b><span>${esc(s.tags||s.genre)}</span><em>${esc(s.text.replace(/\s+/g,' ').slice(0,34))}…</em></button>`).join('');
   $$('#sampleList .sample').forEach(b=>b.onclick=()=>{
     const s=PM.SAMPLES.find(x=>x.id===b.dataset.id);
+    if($('source').value.trim()&&!confirm('用示例替换当前正文？')) return;
     $('source').value=s.text; $('authorName').value='';
     S.genre=s.genre||'auto';
     pickSeg('#genreChips',$$('#genreChips .chip').find(c=>c.dataset.genre===S.genre));
-    meter(); toast('已置入《'+s.title+'》——点「照 镜」','info');
+    meter(); $('source').focus(); $('source').scrollIntoView({block:'center'});
   });
 }
 
@@ -116,7 +118,7 @@ async function run(){
         log('大模型失手：'+(e.message||e),true);
         if(e.hint) log('→ '+e.hint,true);
         if(mode==='llm'){
-          log('回落内置引擎。','warn'==0?false:true);
+          log('大模型暂不可用，已改用本机规则引擎。',false);
           if(e.code==='NOCFG') throw e;
         }
       }
@@ -130,8 +132,8 @@ async function run(){
     renderPortrait();
     PM.archive.save(profile,text); renderArchiveCount();
     prog(100); show('profile');
-    status(`命盘已成 · ${profile.meta.engine==='llm'?'大模型':'内置引擎'} · 置信 ${profile.meta.confidence}%`);
-    toast('镜中已现君之面目。','ok');
+    status(`解读已完成 · ${profile.meta.engine==='llm'?'大模型':'本机引擎'}`);
+    if(wantLLM&&!llm)toast('模型未完成，已显示本机解读。','warn');
   }catch(e){
     log('失败：'+(e.message||e),true);
     if(e.hint) log('→ '+e.hint,true);
@@ -143,11 +145,24 @@ async function run(){
 
 /* ── 命盘页 ── */
 function renderReport(p){
+  $('compareDrawer').hidden=true;
   $('report').innerHTML=PM.Render.report(p);
+  $('seeArt').onclick=()=>show('portrait'); $('seeText').onclick=()=>show('evidence');
+  const chapters=$$('#report details');
+  $('allParts').onclick=()=>{const expand=chapters.some(d=>!d.open);chapters.forEach(d=>d.open=expand);$('allParts').textContent=expand?'全部收起':'展开全部章节'};
+  chapters.forEach(d=>d.addEventListener('toggle',()=>$('allParts').textContent=chapters.every(el=>el.open)?'全部收起':'展开全部章节'));
+  $$('#report [data-atlas-pos]').forEach(btn=>btn.onclick=()=>{
+    show('evidence');
+    const word=String(btn.closest('details')?.querySelector('summary b')?.textContent||'');
+    const marked=$('annotatedText');
+    const hit=marked&&[...marked.querySelectorAll('mark')].find(node=>node.textContent===word);
+    const target=hit||marked;
+    if(target){target.scrollIntoView({behavior:'smooth',block:'center'});target.classList.add('atlas-highlight');setTimeout(()=>target.classList.remove('atlas-highlight'),1800);}
+  });
   $('pBadgeEngine').textContent = p.meta.engine==='llm'?('大模型 '+(p.meta.model||'')):'内置古典引擎';
   $('pBadgeGenre').textContent = p.meta.genre+'体';
   $('pBadgeChars').textContent = p.metrics.chars+' 字';
-  $('pBadgeConf').textContent = '置信 '+p.meta.confidence+'%';
+  $('pBadgeConf').textContent = '推测强度：'+(p.meta.confidence>=75?'较高':p.meta.confidence>=45?'中等':'有限');
   $('btnToggleCompare').hidden = !(S.mode==='both'&&S.base&&S.llm);
 }
 function renderCompare(){
@@ -208,7 +223,7 @@ function renderArchive(){
     const ts=+card.dataset.ts;
     card.querySelector('[data-act=open]').onclick=()=>{
       const rec=PM.archive.list().find(x=>x.ts===ts); if(!rec) return;
-      S.profile=rec.profile; S.profile._text=rec.text||''; S.base=S.base||null;
+      S.profile=rec.profile; S.profile._text=rec.text||''; S.base=S.llm=null; $('source').value=S.profile._text; meter(); S.author=$('authorName').value='';
       renderReport(S.profile); renderPortrait(); show('profile'); toast('已由档案复原。','info');
     };
     card.querySelector('[data-act=del]').onclick=()=>{ PM.archive.remove(ts); renderArchive(); renderArchiveCount(); };
@@ -263,10 +278,13 @@ async function exportHTML(){
   let css=collectCSS();
   if(css.length<200){ try{ css=await (await fetch('css/style.css')).text(); }catch(e){ css='body{font-family:serif;max-width:820px;margin:40px auto;padding:0 20px}'; } }
   const svg=(()=>{try{return PM.Portrait.compose(p,{layout:'hanging',seed:S.seed,animate:false});}catch(e){return '';}})();
+  const copy=$('report').cloneNode(true);
+  copy.querySelectorAll('details').forEach(d=>d.open=true);
+  copy.querySelectorAll('button').forEach(b=>b.remove());
   const html=`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${esc(p.title.epithet)} · 诗镜命盘</title><style>${css}</style></head><body>
 <header class="masthead"><div class="mast-left"><div class="seal-mark">诗<br>镜</div><div class="mast-title"><h1>${esc(p.title.epithet)}</h1>
 <p class="latin">${esc(p.verdict.archName)} · ${esc(p.verdict.sub)} ${S.author?('／ '+esc(S.author)):''}</p></div></div></header>
-<main><article class="scroll-doc">${$('report').innerHTML}</article>
+<main><article class="scroll-doc">${copy.innerHTML}</article>
 <h2 style="margin:34px 0 12px">附 · 小像</h2>${svg}</main>
 <footer class="colophon"><p>此卷由「诗镜」照成 · ${new Date().toLocaleString()} · 趣味推演，非诊断。</p></footer></body></html>`;
   dl(new Blob([html],{type:'text/html;charset=utf-8'}), (p.title.epithet||'诗镜命盘')+'.html');
@@ -285,7 +303,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
 });
 $$('#genreChips .chip').forEach(c=>c.onclick=()=>{ S.genre=c.dataset.genre; pickSeg('#genreChips',c); });
 $$('#modeSeg .seg-btn').forEach(b=>b.onclick=()=>{
-  S.mode=b.dataset.mode; pickSeg('#modeSeg',b);
+  S.mode=b.dataset.mode; enginePill(); pickSeg('#modeSeg',b);
   const hints={auto:'自动：已配置且连通则用大模型，失败自动回落内置引擎。',llm:'只用大模型：最精深，但要通网、要 Key。',
     rules:'只用内置：完全离线，秒出命盘，写真照样成图。',both:'双镜：内置与大模型各成一盘，命盘页可开「对照」。'};
   $('modeHint').textContent=hints[S.mode];
@@ -293,8 +311,10 @@ $$('#modeSeg .seg-btn').forEach(b=>b.onclick=()=>{
 $$('#depthSeg .seg-btn').forEach(b=>b.onclick=()=>{ S.depth=b.dataset.depth; pickSeg('#depthSeg',b); });
 $('source').addEventListener('input',meter);
 $('btnClear').onclick=()=>{ $('source').value=''; meter(); $('source').focus(); };
-$('btnPasteSample').onclick=()=>{ const s=PM.SAMPLES[Math.floor(Math.random()*PM.SAMPLES.length)];
-  $('source').value=s.text; meter(); toast('试一阕：《'+s.title+'》','info'); };
+  $('btnPasteSample').onclick=()=>{
+    const items=$$('#sampleList .sample'); if(!items.length) return;
+    items[Math.floor(Math.random()*items.length)].click();
+  };
 $('btnRun').onclick=run;
 $('btnStop').onclick=()=>{ if(S.abort) S.abort.abort(); beginRun(false); status('已中止'); toast('已中止；已完成的内置盘仍在档案。','warn'); };
 $('btnSettings').onclick=()=>openDrawer(true);
@@ -306,6 +326,9 @@ $('btnRerun').onclick=()=>{ show('compose'); run(); };
 $('btnToggleCompare').onclick=renderCompare;
 $('btnCloseCompare').onclick=()=>{ $('compareDrawer').hidden=true; };
 $('btnExportHtml').onclick=exportHTML;
+let closed=[];
+window.addEventListener('beforeprint',()=>{closed=$('#report details:not([open])');closed.forEach(d=>d.open=true)});
+window.addEventListener('afterprint',()=>closed.forEach(d=>d.open=false));
 $('btnPrint').onclick=()=>window.print();
 $$('#layoutSeg .seg-btn').forEach(b=>b.onclick=()=>{ S.layout=b.dataset.layout; pickSeg('#layoutSeg',b); renderPortrait(); });
 $$('#styleSeg .seg-btn').forEach(b=>b.onclick=()=>{ S.pstyle=b.dataset.pstyle; pickSeg('#styleSeg',b); renderPortrait(); });
@@ -364,6 +387,6 @@ PM.loadConfig(); enginePill(); renderSamples(); meter(); renderArchiveCount();
 })();
 const h=(location.hash||'').replace('#','');
 if(h && ['compose','profile','portrait','evidence','archive'].includes(h) && (h==='compose'||h==='archive'||S.profile)) show(h);
-window.addEventListener('hashchange',()=>{ const v=(location.hash||'').replace('#',''); if(v&&v!==(document.querySelector('.tab.is-active')||{}).dataset?.view&&S.profile) show(v); });
-if(!PM.hasLLM()) setTimeout(()=>toast('未配 API，内置引擎已可用。想更深可点右上「设 置 API」。','info'),700);
+window.addEventListener('hashchange',()=>{ const v=(location.hash||'').replace('#',''); if(['profile','portrait','compose','archive','evidence'].includes(v)&&v!==(document.querySelector('.tab.is-active')||{}).dataset?.view&&(S.profile||v==='compose'||v==='archive')) show(v); });
+
 })();
